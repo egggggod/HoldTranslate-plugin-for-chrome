@@ -792,7 +792,9 @@ const tests = String.raw`
       assert(resetButton.getBoundingClientRect().height > 0, 'Position reset is hidden in settings');
       resetButton.click();
       equal(__savedSettings.ytSubtitlePos, null);
+      equal(__savedSettings.videoSubtitlePos, null);
       equal(app.config.ytSubtitlePos, null);
+      equal(app.config.videoSubtitlePos, null);
       equal(caption.dataset.customPos, undefined);
       equal(getComputedStyle(caption).bottom, '56px');
       equal(frame.contentDocument.querySelector('#savedHint').textContent, '已保存');
@@ -997,6 +999,32 @@ const tests = String.raw`
     fixture.track.activeCues = [{ text: 'Disabled source.' }];
     fixture.track.dispatchEvent(new Event('cuechange'));
     equal(__requests.length, count);
+  });
+  await test('X subtitles hide native captions, scale typography, and support independent dragging', async () => {
+    const fixture = genericFixture(true);
+    fixture.parent.style.cssText = 'position:relative;width:800px;height:450px;margin:40px';
+    fixture.nativeCaption.textContent = 'X draggable source.';
+    await tick();
+    equal(fixture.nativeCaption.dataset.holdtranslateNativeHidden, 'true');
+    const capsule = fixture.parent.querySelector('.holdtranslate-video-subtitle-capsule');
+    const translated = fixture.parent.querySelector('.holdtranslate-sub-translated');
+    equal(translated.dataset.empty, 'true');
+    equal(getComputedStyle(translated).display, 'none');
+    respond(__requests.at(-1), 'X 拖动字幕。');
+    equal(translated.dataset.empty, 'false');
+    equal(capsule.style.getPropertyValue('--holdtranslate-sub-font-size'), '18px');
+    const grip = translated.getBoundingClientRect();
+    const bounds = fixture.parent.getBoundingClientRect();
+    pointer(translated, 'pointerdown', grip.left + 10, grip.top + 10);
+    pointer(window, 'pointermove', grip.left + 10, bounds.top + 20);
+    pointer(window, 'pointerup', grip.left + 10, bounds.top + 20);
+    equal(capsule.dataset.customPos, 'true');
+    assert(app.config.videoSubtitlePos && Number.isFinite(app.config.videoSubtitlePos.y), 'videoSubtitlePos not updated');
+    equal(app.config.ytSubtitlePos, null);
+    equal(__savedSettings.videoSubtitlePos.y, app.config.videoSubtitlePos.y);
+    fixture.nativeCaption.textContent = '';
+    await tick();
+    equal(fixture.nativeCaption.dataset.holdtranslateNativeHidden, undefined);
   });
 
   async function longPress(element) {

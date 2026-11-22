@@ -13,7 +13,8 @@
     translateService: 'google',
     videoSubtitlesEnabled: true,
     subtitleMode: 'bilingual',
-    ytSubtitlePos: null
+    ytSubtitlePos: null,
+    videoSubtitlePos: null
   };
   const config = { ...defaults };
   const modules = globalThis.__HOLD_TRANSLATE_MODULES__;

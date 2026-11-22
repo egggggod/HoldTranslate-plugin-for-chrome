@@ -780,7 +780,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (resetSubtitlePositionBtn) {
     resetSubtitlePositionBtn.addEventListener('click', () => {
       if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.sync) {
-        chrome.storage.sync.set({ ytSubtitlePos: null }, showSaved);
+        chrome.storage.sync.set({ ytSubtitlePos: null, videoSubtitlePos: null }, showSaved);
       }
     });
   }

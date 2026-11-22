@@ -30,11 +30,247 @@
       return record.type === 'childList' && changedNodes.length > 0 && changedNodes.every(isOwned);
     }
 
+    const normalize = text => (text || '').replace(/\s+/g, ' ').trim();
+
     function setStyle(element, name, value) {
       if (element.style.getPropertyValue(name) !== value ||
           element.style.getPropertyPriority(name) !== 'important') {
         element.style.setProperty(name, value, 'important');
       }
+    }
+
+    function restoreNativeCaption(state) {
+      if (state.hiddenNativeCaption) {
+        delete state.hiddenNativeCaption.dataset.holdtranslateNativeHidden;
+        state.hiddenNativeCaption = null;
+      }
+      if (state.hiddenNativeCueVideo) {
+        delete state.hiddenNativeCueVideo.dataset.holdtranslateHideNativeCue;
+        state.hiddenNativeCueVideo = null;
+      }
+    }
+
+    function hideNativeCaption(state) {
+      if (state.source instanceof Element) {
+        if (state.hiddenNativeCaption && state.hiddenNativeCaption !== state.source) {
+          delete state.hiddenNativeCaption.dataset.holdtranslateNativeHidden;
+        }
+        if (state.hiddenNativeCueVideo) {
+          delete state.hiddenNativeCueVideo.dataset.holdtranslateHideNativeCue;
+          state.hiddenNativeCueVideo = null;
+        }
+        state.source.dataset.holdtranslateNativeHidden = 'true';
+        state.hiddenNativeCaption = state.source;
+      } else {
+        if (state.hiddenNativeCaption) {
+          delete state.hiddenNativeCaption.dataset.holdtranslateNativeHidden;
+          state.hiddenNativeCaption = null;
+        }
+        state.video.dataset.holdtranslateHideNativeCue = 'true';
+        state.hiddenNativeCueVideo = state.video;
+      }
+    }
+
+    function formatTranslation(text, originalEl, sourceText) {
+      const clean = normalize(text);
+      if (!clean || clean.length <= 18) return clean;
+      let multiline = Boolean(sourceText && sourceText.includes('\n'));
+      if (!multiline && originalEl && originalEl.isConnected) {
+        const style = getComputedStyle(originalEl);
+        const lineHeight = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.35 || 22;
+        if (originalEl.clientHeight > lineHeight * 1.45) multiline = true;
+      }
+      if (!multiline && clean.length < 28) return clean;
+      if (clean.length > 45) {
+        const third1 = clean.length / 3;
+        const third2 = (clean.length * 2) / 3;
+        let split1 = Math.round(third1);
+        let split2 = Math.round(third2);
+        let d1 = Infinity;
+        let d2 = Infinity;
+        for (const match of clean.matchAll(/[，、；： ,;]/g)) {
+          if (match.index >= clean.length * 0.18 && match.index <= clean.length * 0.48) {
+            if (Math.abs(match.index - third1) < d1) {
+              split1 = match.index + 1;
+              d1 = Math.abs(match.index - third1);
+            }
+          } else if (match.index >= clean.length * 0.52 && match.index <= clean.length * 0.82) {
+            if (Math.abs(match.index - third2) < d2) {
+              split2 = match.index + 1;
+              d2 = Math.abs(match.index - third2);
+            }
+          }
+        }
+        if (split2 > split1) {
+          return clean.slice(0, split1).trim() + '\n' +
+                 clean.slice(split1, split2).trim() + '\n' +
+                 clean.slice(split2).trim();
+        }
+      }
+      const midpoint = clean.length / 2;
+      let split = Math.round(midpoint);
+      let distance = Infinity;
+      for (const match of clean.matchAll(/[，、；： ,;]/g)) {
+        if (match.index < clean.length * 0.28 || match.index > clean.length * 0.72) continue;
+        if (Math.abs(match.index - midpoint) < distance) {
+          split = match.index + 1;
+          distance = Math.abs(match.index - midpoint);
+        }
+      }
+      return clean.slice(0, split).trim() + '\n' + clean.slice(split).trim();
+    }
+
+    function applyTypography(state) {
+      if (!state.capsule || !state.capsuleParent?.isConnected) return;
+      const rect = state.capsuleParent.getBoundingClientRect();
+      if (!rect?.width) return;
+      const fontSize = Math.round(Math.max(13, Math.min(32, rect.width * 0.022)));
+      const value = fontSize + 'px';
+      if (state.capsule.style.getPropertyValue('--holdtranslate-sub-font-size') !== value) {
+        state.capsule.style.setProperty('--holdtranslate-sub-font-size', value);
+      }
+    }
+
+    function applyCapsulePosition(state) {
+      const capsule = state.capsule;
+      const player = state.capsuleParent;
+      if (!capsule || !player?.isConnected) return;
+      const pos = config.videoSubtitlePos;
+      if (pos && Number.isFinite(pos.x) && Number.isFinite(pos.y)) {
+        const playerRect = player.getBoundingClientRect();
+        if (!playerRect?.width || !playerRect.height) return;
+        const capsuleRect = capsule.getBoundingClientRect();
+        const horizontalMargin = Math.min(playerRect.width / 2, capsuleRect.width / 2 + 8);
+        const topMargin = Math.min(playerRect.height / 2, capsuleRect.height / 2 + 8);
+        const bottomMargin = Math.min(playerRect.height / 2, capsuleRect.height / 2 + 8);
+        const centerX = Math.max(horizontalMargin, Math.min(playerRect.width - horizontalMargin, playerRect.width * pos.x / 100));
+        const centerY = Math.max(topMargin, Math.min(playerRect.height - bottomMargin, playerRect.height * pos.y / 100));
+        const parent = capsule.offsetParent || player;
+        const parentRect = parent.getBoundingClientRect();
+        const scaleX = parent.offsetWidth ? parentRect.width / parent.offsetWidth : 1;
+        const scaleY = parent.offsetHeight ? parentRect.height / parent.offsetHeight : 1;
+        if (!scaleX || !scaleY) return;
+        const left = (playerRect.left + centerX - parentRect.left) / scaleX - parent.clientLeft + parent.scrollLeft;
+        const top = (playerRect.top + centerY - parentRect.top) / scaleY - parent.clientTop + parent.scrollTop;
+        capsule.dataset.customPos = 'true';
+        setStyle(capsule, 'left', left + 'px');
+        setStyle(capsule, 'top', top + 'px');
+        setStyle(capsule, 'bottom', 'auto');
+        setStyle(capsule, 'transform', 'translate(-50%, -50%)');
+      } else if (capsule.dataset.customPos === 'true') {
+        delete capsule.dataset.customPos;
+        capsule.style.removeProperty('left');
+        capsule.style.removeProperty('top');
+        capsule.style.removeProperty('bottom');
+        capsule.style.removeProperty('transform');
+      }
+    }
+
+    function setupCapsuleDrag(state) {
+      const capsule = state.capsule;
+      if (!capsule || state.dragDispose) return;
+      const dragController = new AbortController();
+      const options = { signal: dragController.signal, capture: true };
+      capsule.dataset.holdtranslateDraggable = 'true';
+      let drag = null;
+      let suppressedClick = null;
+
+      const savePosition = () => {
+        try {
+          chrome.storage.sync.set({ videoSubtitlePos: config.videoSubtitlePos }, () => { void chrome.runtime.lastError; });
+        } catch (error) {}
+      };
+      const finishDrag = (event, save) => {
+        if (!drag || (event && event.pointerId !== drag.pointerId)) return;
+        const previous = drag;
+        drag = null;
+        previous.controller.abort();
+        if (!previous.started) return;
+        try { capsule.releasePointerCapture(previous.pointerId); } catch (error) {}
+        if (save) {
+          suppressedClick = { pointerId: previous.pointerId, player: previous.player, until: Date.now() + 500 };
+          savePosition();
+        } else {
+          config.videoSubtitlePos = previous.position;
+          applyCapsulePosition(state);
+        }
+      };
+      window.addEventListener('pointerdown', () => { suppressedClick = null; }, options);
+      const suppressDragClick = event => {
+        if (!suppressedClick || Date.now() > suppressedClick.until || event.detail === 0) return;
+        if (event.pointerId !== undefined && event.pointerId !== suppressedClick.pointerId) return;
+        if (!suppressedClick.player.contains(event.target)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      };
+      window.addEventListener('click', suppressDragClick, options);
+      window.addEventListener('dblclick', suppressDragClick, options);
+      const isSubtitleTarget = target =>
+        target instanceof Element && target.closest('.holdtranslate-sub-original, .holdtranslate-sub-translated');
+      capsule.addEventListener('mousedown', event => {
+        if (event.button !== 0 || !isSubtitleTarget(event.target)) return;
+        event.preventDefault();
+        event.stopPropagation();
+      }, options);
+      capsule.addEventListener('dragstart', event => {
+        if (!isSubtitleTarget(event.target)) return;
+        event.preventDefault();
+        event.stopPropagation();
+      }, options);
+      capsule.addEventListener('pointerdown', event => {
+        if (event.button !== 0 || drag) return;
+        if (!isSubtitleTarget(event.target) || !capsule.isConnected) return;
+        const player = state.capsuleParent;
+        const playerRect = player?.getBoundingClientRect();
+        if (!playerRect?.width || !playerRect.height) return;
+        event.stopPropagation();
+        const capsuleRect = capsule.getBoundingClientRect();
+        drag = {
+          controller: new AbortController(), pointerId: event.pointerId, player,
+          position: config.videoSubtitlePos, started: false, startX: event.clientX, startY: event.clientY,
+          offsetX: event.clientX - capsuleRect.left - capsuleRect.width / 2,
+          offsetY: event.clientY - capsuleRect.top - capsuleRect.height / 2
+        };
+        const dragOptions = { signal: drag.controller.signal, capture: true };
+        window.addEventListener('pointermove', move => {
+          if (!drag || move.pointerId !== drag.pointerId) return;
+          if (!capsule.isConnected) {
+            finishDrag(null, false);
+            return;
+          }
+          if (!drag.started) {
+            if (Math.hypot(move.clientX - drag.startX, move.clientY - drag.startY) <= 6) return;
+            drag.started = true;
+            try { capsule.setPointerCapture(move.pointerId); } catch (error) {}
+          }
+          move.preventDefault();
+          move.stopPropagation();
+          const bounds = drag.player.getBoundingClientRect();
+          if (!bounds.width || !bounds.height) return;
+          config.videoSubtitlePos = {
+            x: Math.max(0, Math.min(100, (move.clientX - drag.offsetX - bounds.left) / bounds.width * 100)),
+            y: Math.max(0, Math.min(100, (move.clientY - drag.offsetY - bounds.top) / bounds.height * 100))
+          };
+          applyCapsulePosition(state);
+        }, dragOptions);
+        window.addEventListener('pointerup', up => {
+          if (up.pointerId !== drag?.pointerId) return;
+          if (drag.started) {
+            up.preventDefault();
+            up.stopPropagation();
+          }
+          finishDrag(up, true);
+        }, dragOptions);
+        window.addEventListener('pointercancel', cancel => finishDrag(cancel, false), dragOptions);
+        window.addEventListener('blur', () => finishDrag(null, false), dragOptions);
+      }, options);
+      capsule.addEventListener('lostpointercapture', event => finishDrag(event, false), options);
+      state.dragDispose = () => {
+        finishDrag(null, false);
+        dragController.abort();
+        delete capsule.dataset.holdtranslateDraggable;
+        state.dragDispose = null;
+      };
     }
 
     function releaseParent(state) {
@@ -52,6 +288,10 @@
     }
 
     function removeCapsule(state) {
+      state.dragDispose?.();
+      state.resizeObserver?.disconnect();
+      state.resizeObserver = null;
+      restoreNativeCaption(state);
       releaseParent(state);
       state.capsule?.remove();
       state.capsule = null;
@@ -92,8 +332,17 @@
       state.original.className = 'holdtranslate-sub-original';
       state.translated = document.createElement('div');
       state.translated.className = 'holdtranslate-sub-translated';
+      state.translated.dataset.empty = 'true';
       state.capsule.append(state.original, state.translated);
       parent.appendChild(state.capsule);
+      setupCapsuleDrag(state);
+      if (typeof ResizeObserver !== 'undefined') {
+        state.resizeObserver = new ResizeObserver(() => {
+          applyTypography(state);
+          applyCapsulePosition(state);
+        });
+        state.resizeObserver.observe(parent);
+      }
     }
 
     function render(state) {
@@ -104,15 +353,20 @@
       }
       if (state.capsule && state.capsule.parentElement !== state.parent) removeCapsule(state);
       if (!state.capsule) createCapsule(state);
+      hideNativeCaption(state);
       if (state.original.textContent !== state.text) state.original.textContent = state.text;
-      if (state.translated.textContent !== state.translation) {
-        state.translated.textContent = state.translation;
+      const formatted = state.translation ? formatTranslation(state.translation, state.original, state.text) : '';
+      if (state.translated.textContent !== formatted) {
+        state.translated.textContent = formatted;
       }
+      state.translated.dataset.empty = formatted ? 'false' : 'true';
       state.capsule.dataset.originalText = state.text;
       setStyle(state.capsule, 'display', 'flex');
-      setStyle(state.original, 'display', config.subtitleMode === 'monolingual' ? 'none' : 'block');
-      setStyle(state.translated, 'display', state.translation ? 'block' : 'none');
+      setStyle(state.original, 'display', config.subtitleMode === 'monolingual' ? 'none' : 'inline-block');
+      setStyle(state.translated, 'display', formatted ? '-webkit-box' : 'none');
       setStyle(state.translated, 'color', config.textColor || '');
+      applyTypography(state);
+      applyCapsulePosition(state);
     }
 
     function findXPlayer(video) {
