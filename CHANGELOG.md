@@ -4,6 +4,15 @@ All notable changes to the HoldTranslate extension will be documented in this fi
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.7.9] - 2026-12-04
+
+### Added & Fixed
+- **YouTube Timeline Sentence Reconstruction & Pre-Translation**: Reconstruct complete sentences from intercepted YouTube `timedtext` (`json3`) word streams using inter-word pause statistics (MAD/Z-Score), punctuation, discourse cues, and short-fragment rebalancing. Render subtitles in a self-managed timeline overlay while hiding native captions, pre-translating upcoming ASR and manual sentences to eliminate fragmented translations and rapid rolling flicker, with automatic fallback to DOM snapshot mode when no track is available.
+- **Custom Subtitle Position Preserved on Seek**: Maintain custom top/dragged YouTube subtitle placement across seeking, DOM replacement, and ASR gaps without dropping back to the bottom.
+- **X & HTML5 Video Subtitle Alignment**: Align X/HTML5 video subtitles with the YouTube frosted-glass bilingual style, adaptive font sizing, and direct drag-and-drop position persistence.
+
+---
+
 ## [v1.7.8] - 2026-11-12
 
 ### Added & Fixed
