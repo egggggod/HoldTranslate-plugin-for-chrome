@@ -308,16 +308,19 @@ const tests = String.raw`
     equal(displayed(), '当然，我们需要车钥匙。好的。');
     intercept(raw([[0, 1000, 'Hello'], [1000, 1000, 'world']]));
     assert(__network.every(request => !new URL(request.url).searchParams.has('tlang')), 'Fetched an official translation');
-    assert(__requests.every(request => request.message.text !== 'Hello world'), 'Assembled separate source fragments');
+    assert(__requests.some(request => request.message.text === 'Hello world'), 'Did not merge contiguous source fragments');
   });
   await test('Prefetched future source translations cannot appear under the current source', async () => {
-    intercept(raw([[0, 1000, 'Hello'], [1000, 1000, 'world']]));
-    const future = __requests.find(request => request.message.text === 'world');
-    respond(future, '世界');
-    await show('Hello', 0.5);
+    intercept(raw([[0, 2000, 'Hello there.'], [2500, 2000, 'World next.']]));
+    const future = __requests.find(request => request.message.text === 'World next.');
+    assert(future, 'Future sentence was not prefetched');
+    respond(future, '下一个世界。');
+    __clock.time = 0.5;
+    video.dispatchEvent(new Event('timeupdate'));
+    await tick();
     equal(displayed(), '');
-    respond(__requests.find(request => request.message.text === 'Hello'), '你好');
-    equal(displayed(), '你好');
+    respond(__requests.find(request => request.message.text === 'Hello there.'), '你好。');
+    equal(displayed(), '你好。');
   });
   await test('Navigation rejects previous-video responses and aborts its track fetch', async () => {
     intercept(raw([[0, 1000, 'Old video.']]));
@@ -530,14 +533,112 @@ const tests = String.raw`
   });
   await test('ASR timed unit boundaries clear a similar prefix from a different unit', async () => {
     intercept(JSON.stringify({ events: [
-      { tStartMs: 0, dDurationMs: 1000, wWinId: 1, segs: [{ utf8: 'We are ' }, { utf8: 'ready', tOffsetMs: 300 }] },
-      { tStartMs: 1000, dDurationMs: 2000, wWinId: 1, segs: [{ utf8: 'We are ' }, { utf8: 'leaving', tOffsetMs: 700 }] }
+      { tStartMs: 0, dDurationMs: 1200, wWinId: 1, segs: [{ utf8: 'We are ' }, { utf8: 'ready', tOffsetMs: 300 }] },
+      { tStartMs: 2500, dDurationMs: 2000, wWinId: 1, segs: [{ utf8: 'We are ' }, { utf8: 'leaving', tOffsetMs: 700 }] }
     ] }), 'https://www.youtube.com/api/timedtext?v=videoA&lang=en&kind=asr');
     cache('We are ready', '我们准备好了');
-    await show('We are ready');
+    __clock.time = 0.5;
+    video.dispatchEvent(new Event('timeupdate'));
+    await tick();
     equal(displayed(), '我们准备好了');
-    await show('We are', 1.1);
+    __clock.time = 2.6;
+    video.dispatchEvent(new Event('timeupdate'));
+    await tick();
     equal(displayed(), '');
+  });
+  await test('Timeline mode reconstructs complete ASR sentences, pre-translates, and hides native captions', async () => {
+    intercept(JSON.stringify({ events: [
+      { tStartMs: 0, dDurationMs: 4000, wWinId: 1, segs: [
+        { utf8: 'Today' },
+        { utf8: ' we', tOffsetMs: 250 },
+        { utf8: ' are', tOffsetMs: 500 },
+        { utf8: ' going', tOffsetMs: 750 }
+      ] },
+      { tStartMs: 1100, dDurationMs: 10, wWinId: 1, aAppend: 1, segs: [{ utf8: '\n' }] },
+      { tStartMs: 1150, dDurationMs: 4000, wWinId: 1, segs: [
+        { utf8: 'to' },
+        { utf8: ' build', tOffsetMs: 250 },
+        { utf8: ' a', tOffsetMs: 500 },
+        { utf8: ' fast', tOffsetMs: 700 },
+        { utf8: ' translator.', tOffsetMs: 950 }
+      ] },
+      { tStartMs: 3600, dDurationMs: 3000, wWinId: 1, segs: [
+        { utf8: '[Music]' }
+      ] },
+      { tStartMs: 4500, dDurationMs: 4000, wWinId: 1, segs: [
+        { utf8: 'Next' },
+        { utf8: ' we', tOffsetMs: 250 },
+        { utf8: ' test', tOffsetMs: 500 },
+        { utf8: ' the', tOffsetMs: 750 },
+        { utf8: ' timeline.', tOffsetMs: 1000 }
+      ] }
+    ] }), 'https://www.youtube.com/api/timedtext?v=videoA&lang=en&kind=asr');
+
+    const rebuilt = app.youtube.evaluate('sentences');
+    equal(rebuilt.length, 2);
+    equal(rebuilt[0].text, 'Today we are going to build a fast translator.');
+    equal(rebuilt[1].text, 'Next we test the timeline.');
+    equal(player.dataset.holdtranslateTimelineActive, 'true');
+
+    const req1 = __requests.find(r => r.message.text === rebuilt[0].text);
+    const req2 = __requests.find(r => r.message.text === rebuilt[1].text);
+    assert(req1 && req2, 'Both ASR sentences should be pre-translated');
+    respond(req1, '今天我们要做一个快速的翻译器。');
+    respond(req2, '接下来我们测试时间轴。');
+
+    __clock.time = 0.5;
+    video.dispatchEvent(new Event('timeupdate'));
+    await tick();
+    equal(document.querySelector('.holdtranslate-yt-original').textContent, rebuilt[0].text);
+    equal(displayed(), '今天我们要做一个快速的翻译器。');
+
+    __clock.time = 4.8;
+    video.dispatchEvent(new Event('timeupdate'));
+    await tick();
+    equal(document.querySelector('.holdtranslate-yt-original').textContent, rebuilt[1].text);
+    equal(displayed(), '接下来我们测试时间轴。');
+  });
+  await test('Timeline overlay preserves custom top position during seeking and respects CC toggle', async () => {
+    player.style.cssText = 'position:relative;width:800px;height:450px;margin:40px';
+    const ccButton = document.createElement('button');
+    ccButton.className = 'ytp-subtitles-button';
+    ccButton.setAttribute('aria-pressed', 'true');
+    player.appendChild(ccButton);
+    try {
+      intercept(raw([
+        [0, 1500, 'First part of'],
+        [1500, 1500, 'a single sentence.'],
+        [4500, 2500, 'Second complete sentence here.']
+      ]));
+      const rebuilt = app.youtube.evaluate('sentences');
+      equal(rebuilt.length, 2);
+      equal(rebuilt[0].text, 'First part of a single sentence.');
+      respond(__requests.find(r => r.message.text === rebuilt[0].text), '第一句完整的话。');
+      respond(__requests.find(r => r.message.text === rebuilt[1].text), '第二句完整的话。');
+
+      app.applySettings({ ytSubtitlePos: { x: 50, y: 12 } });
+      await tick();
+      const overlay = player.querySelector('.holdtranslate-yt-overlay');
+      const bounds = player.getBoundingClientRect();
+      assert(overlay.getBoundingClientRect().top < bounds.top + bounds.height / 3, 'Timeline overlay not placed at top');
+
+      __clock.seeking = true;
+      video.dispatchEvent(new Event('seeking'));
+      equal(overlay.dataset.empty, 'true');
+      __clock.time = 5.0;
+      __clock.seeking = false;
+      video.dispatchEvent(new Event('seeked'));
+      await tick();
+      equal(displayed(), '第二句完整的话。');
+      assert(overlay.getBoundingClientRect().top < bounds.top + bounds.height / 3, 'Timeline overlay lost top position after seek');
+
+      ccButton.setAttribute('aria-pressed', 'false');
+      await tick();
+      equal(player.dataset.holdtranslateTimelineActive, undefined);
+      equal(player.querySelector('.holdtranslate-yt-overlay'), null);
+    } finally {
+      ccButton.remove();
+    }
   });
   await test('ASR long rolling sentences never blank out while speech continues', async () => {
     asr();
@@ -699,6 +800,49 @@ const tests = String.raw`
     } finally {
       replacement.replaceWith(caption);
     }
+  });
+  await test('Custom top subtitle position is preserved during seeking and DOM replacement', async () => {
+    await prepareDrag();
+    const bounds = player.getBoundingClientRect();
+    app.applySettings({ ytSubtitlePos: { x: 50, y: 12 } });
+    await tick();
+    assert(caption.getBoundingClientRect().top < bounds.top + bounds.height / 3, 'Caption was not placed at the top');
+
+    __clock.seeking = true;
+    video.dispatchEvent(new Event('seeking'));
+    caption.setAttribute('style', 'position: absolute; bottom: 2%; left: 50%;');
+    await tick();
+    equal(caption.dataset.customPos, 'true');
+    assert(caption.getBoundingClientRect().top < bounds.top + bounds.height / 3, 'Caption dropped to bottom during seeking style reset');
+
+    const replacement = document.createElement('div');
+    replacement.className = 'caption-window ytp-caption-window-bottom';
+    replacement.innerHTML = '<span class="captions-text"><span class="ytp-caption-segment">Seeking caption</span></span>';
+    try {
+      caption.replaceWith(replacement);
+      await tick();
+      equal(replacement.dataset.customPos, 'true');
+      assert(replacement.getBoundingClientRect().top < bounds.top + bounds.height / 3, 'New caption window dropped to bottom during seeking');
+    } finally {
+      replacement.replaceWith(caption);
+    }
+
+    __clock.time = 20;
+    __clock.seeking = false;
+    video.dispatchEvent(new Event('seeked'));
+    caption.setAttribute('style', 'position: absolute; bottom: 2%; left: 50%;');
+    await tick();
+    equal(caption.dataset.customPos, 'true');
+    assert(caption.getBoundingClientRect().top < bounds.top + bounds.height / 3, 'Caption dropped to bottom after seeked before text changed');
+
+    asr();
+    cache('We are testing', '我们正在测试');
+    await show('We are testing', 21);
+    original.textContent = '';
+    caption.setAttribute('style', 'position: absolute; bottom: 2%; left: 50%;');
+    await tick();
+    equal(caption.dataset.customPos, 'true');
+    assert(caption.getBoundingClientRect().top < bounds.top + bounds.height / 3, 'Caption dropped to bottom during ASR DOM gap');
   });
   await test('Small pointer movements keep ordinary subtitle clicks and double-clicks intact', async () => {
     const subtitle = await prepareDrag();

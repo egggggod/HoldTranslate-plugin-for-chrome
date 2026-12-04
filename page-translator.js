@@ -562,7 +562,7 @@
         '.html5-video-player, #movie_player, .bpx-player-container, .dplayer, .prism-player'
       );
       if (mediaContainer) {
-        if (el.closest?.('.ytp-caption-segment, .captions-text, .caption-window, .holdtranslate-yt-sub, .holdtranslate-video-subtitle-capsule')) {
+        if (el.closest?.('.ytp-caption-segment, .captions-text, .caption-window, .holdtranslate-yt-overlay, .holdtranslate-yt-original, .holdtranslate-yt-sub, .holdtranslate-video-subtitle-capsule')) {
           return false;
         }
         return true;
@@ -581,7 +581,7 @@
 
       if (!config.enabled) return;
 
-      if (e.target.closest?.('.caption-window[data-holdtranslate-draggable="true"], .holdtranslate-video-subtitle-capsule[data-holdtranslate-draggable="true"]')) return;
+      if (e.target.closest?.('.caption-window[data-holdtranslate-draggable="true"], .holdtranslate-yt-overlay[data-holdtranslate-draggable="true"], .holdtranslate-video-subtitle-capsule[data-holdtranslate-draggable="true"]')) return;
 
       const hasSelection = window.getSelection() && window.getSelection().toString().trim().length > 0;
 
