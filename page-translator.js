@@ -35,9 +35,44 @@
       }
     }
 
+    function setStatusSpan(container, className, text) {
+      if (!container) return;
+      const span = document.createElement('span');
+      span.className = className;
+      span.textContent = text;
+      container.replaceChildren(span);
+    }
+
+    function isXHost() {
+      return /(^|\.)(x|twitter)\.com$/i.test(location.hostname || '');
+    }
+
+    function findXTextBlock(el) {
+      if (!el || !el.closest) return null;
+
+      const legacyBlock = el.closest('[data-testid="tweetText"], [data-testid="UserDescription"]');
+      if (legacyBlock) return legacyBlock;
+
+      if (!isXHost()) return null;
+
+      const chirpBlock = el.closest('div[dir="auto"].letterforms-chirp, div[dir="auto"].whitespace-pre-wrap');
+      if (chirpBlock) return chirpBlock;
+
+      const textSpan = el.closest('span[id$="-text"]');
+      if (textSpan) {
+        return textSpan.closest('div[dir="auto"]') || textSpan.parentElement || textSpan;
+      }
+
+      return null;
+    }
+
+    function isFeedCardListItem(el) {
+      return Boolean(el && el.tagName === 'LI' && el.querySelector?.('article, [role="article"]'));
+    }
+
     function handleInvalidated(el, message) {
       if (controller && !controller.signal.aborted && el && message) {
-        el.innerHTML = `<span class="__gtrans-error">（${message}）</span>`;
+        setStatusSpan(el, '__gtrans-error', `（${message}）`);
       }
       stop();
       onInvalidated();
@@ -62,6 +97,13 @@
 
     function getElementTypography(targetEl, targetBlock) {
       let sourceEl = (targetEl && targetEl.nodeType === Node.TEXT_NODE ? targetEl.parentElement : targetEl) || targetBlock;
+
+      const xTextBlock = findXTextBlock(targetBlock);
+      if (xTextBlock && xTextBlock === targetBlock) {
+        sourceEl = targetBlock;
+      } else if (sourceEl && sourceEl.closest?.('a') && targetBlock && !targetBlock.matches?.('a')) {
+        sourceEl = targetBlock;
+      }
 
       const ytTitle = sourceEl?.closest?.('#video-title, ytd-watch-metadata h1 yt-formatted-string') ||
                       sourceEl?.querySelector?.('#video-title, yt-formatted-string') ||
@@ -236,7 +278,7 @@
         return insideSelf;
       }
 
-      const tweetBlock = el.closest?.('[data-testid="tweetText"]');
+      const tweetBlock = findXTextBlock(el);
       if (tweetBlock) return tweetBlock;
 
       const ytTitle = el.closest?.('ytd-rich-grid-media h3, ytd-video-renderer h3, ytd-compact-video-renderer h3, #video-title-link, #title.ytd-watch-metadata');
@@ -245,7 +287,7 @@
       }
 
       const semanticBlock = el.closest?.('h1, h2, h3, h4, h5, h6, p, li, blockquote, figcaption, summary, dt, dd, td, th');
-      if (semanticBlock) {
+      if (semanticBlock && !isFeedCardListItem(semanticBlock)) {
         return semanticBlock;
       }
 
@@ -273,7 +315,7 @@
 
       let curr = el;
       while (curr && curr !== document.body && curr !== document.documentElement) {
-        if (blockTags.has(curr.tagName)) {
+        if (blockTags.has(curr.tagName) && !isFeedCardListItem(curr)) {
           return curr;
         }
         if (curr.tagName === 'DIV' || curr.tagName === 'SECTION' || curr.tagName === 'ARTICLE') {
@@ -386,7 +428,7 @@
           );
         }
       }
-      el.innerHTML = `<span class="__gtrans-loading">正在翻译...</span>`;
+      setStatusSpan(el, '__gtrans-loading', '正在翻译...');
       return el;
     }
 
@@ -427,7 +469,7 @@
         revertTranslation(el);
       } else {
         const errMsg = (response && response.error) || '翻译失败';
-        el.innerHTML = `<span class="__gtrans-error">（${errMsg}，请长按重试）</span>`;
+        setStatusSpan(el, '__gtrans-error', `（${errMsg}，请长按重试）`);
       }
     }
 
@@ -546,26 +588,68 @@
       requestTranslation(translationEl, textToTranslate);
     }
 
+    const SUBTITLE_OVERLAY_SELECTOR =
+      '.ytp-caption-segment, .captions-text, .caption-window, ' +
+      '.holdtranslate-yt-overlay, .holdtranslate-yt-original, .holdtranslate-yt-sub, ' +
+      '.holdtranslate-video-subtitle-capsule';
+
+    const DEDICATED_PLAYER_SELECTOR =
+      'video, audio, canvas, embed, object, ' +
+      '.xgplayer, [class*="xgplayer"], [class*="xg-"], ' +
+      '.html5-video-player, #movie_player, .bpx-player-container, .dplayer, .prism-player, ' +
+      '[data-testid="videoPlayer"], [data-testid="videoComponent"]';
+
+    const SCRUB_CLASS_SELECTOR =
+      '[class*="progress"], [class*="slider"], [class*="scrub"], [class*="timeline"], [class*="seek"]';
+
+    const PROSE_OR_FEED_SELECTOR =
+      'article, [role="article"], main, section, ul, ol, table, blockquote, ' +
+      'p, h1, h2, h3, h4, h5, h6, [data-testid="tweetText"], div[dir="auto"].whitespace-pre-wrap';
+
+    function hasNearbyMediaElement(controlEl) {
+      let curr = controlEl;
+      for (let depth = 0; curr && depth < 5; depth++) {
+        if (curr === document.body || curr === document.documentElement) break;
+        if (/^(MAIN|SECTION|ARTICLE|UL|OL|LI|NAV|ASIDE|TABLE)$/i.test(curr.tagName)) break;
+        if (curr.getAttribute?.('role') === 'article') break;
+        if (curr.querySelector?.('video, audio')) return true;
+        curr = curr.parentElement;
+      }
+      return false;
+    }
+
     function isMediaOrInteractiveControl(el) {
       if (!el || el === document.body || el === document.documentElement) return false;
+
+      if (el.closest?.(SUBTITLE_OVERLAY_SELECTOR)) {
+        return false;
+      }
 
       const tag = el.tagName ? el.tagName.toUpperCase() : '';
       if (['VIDEO', 'AUDIO', 'CANVAS', 'EMBED', 'OBJECT'].includes(tag)) {
         return true;
       }
 
-      const mediaContainer = el.closest?.(
-        'video, audio, canvas, embed, object, ' +
-        '.xgplayer, [class*="xgplayer"], [class*="xg-"], ' +
-        '[class*="progress"], [class*="slider"], [class*="scrub"], [class*="timeline"], [class*="seek"], ' +
-        '[role="slider"], [role="progressbar"], ' +
-        '.html5-video-player, #movie_player, .bpx-player-container, .dplayer, .prism-player'
-      );
-      if (mediaContainer) {
-        if (el.closest?.('.ytp-caption-segment, .captions-text, .caption-window, .holdtranslate-yt-overlay, .holdtranslate-yt-original, .holdtranslate-yt-sub, .holdtranslate-video-subtitle-capsule')) {
-          return false;
-        }
+      if (el.closest?.(DEDICATED_PLAYER_SELECTOR)) {
         return true;
+      }
+
+      const roleControl = el.closest?.('[role="slider"], [role="progressbar"]');
+      if (roleControl && !roleControl.querySelector?.(PROSE_OR_FEED_SELECTOR)) {
+        return true;
+      }
+
+      let curr = el;
+      while (curr && curr !== document.body && curr !== document.documentElement) {
+        if (curr.matches?.(SCRUB_CLASS_SELECTOR)) {
+          if (!/^(MAIN|SECTION|ARTICLE|UL|OL|LI|NAV|ASIDE|TABLE)$/i.test(curr.tagName) &&
+              curr.getAttribute?.('role') !== 'article' &&
+              !curr.querySelector?.(PROSE_OR_FEED_SELECTOR) &&
+              hasNearbyMediaElement(curr)) {
+            return true;
+          }
+        }
+        curr = curr.parentElement;
       }
 
       return false;
@@ -620,6 +704,7 @@
 
       if (isLongPressTriggered) {
         const preventClick = (clickEvent) => {
+          clickEvent.stopImmediatePropagation();
           clickEvent.stopPropagation();
           clickEvent.preventDefault();
         };

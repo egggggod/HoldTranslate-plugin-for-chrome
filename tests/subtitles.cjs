@@ -1209,6 +1209,80 @@ const tests = String.raw`
     await longPress(controls.querySelector('input'));
     equal(__requests.length, 0);
   });
+  await test('New X (x-web) timeline posts, links, focal posts, quotes, and bios translate without matching timeline wrapper or feed li', async () => {
+    window.__fixtureLocation = new URL('https://x.com/elonmusk');
+    const feed = document.createElement('div');
+    feed.className = 'mx-auto w-full max-w-[var(--x-timeline-max-width,600px)]';
+    feed.innerHTML = [
+      '<div id="x-bio" class="max-w-full text-body font-normal text-primary whitespace-pre-wrap wrap-anywhere" dir="auto" style="font-size:15px"><span>Building reusable rockets and neural interfaces.</span></div>',
+      '<ul><li id="x-feed-item"><div role="article" data-href="/elonmusk/status/1" class="group/entry cursor-pointer">',
+      '<article role="none" style="display:flex;flex-direction:column">',
+      '<div style="display:flex;flex-direction:column">',
+      '<div class="author-header"><div dir="auto" class="font-semibold truncate">Elon Musk</div><span>@elonmusk · 3h</span></div>',
+      '<div id="x-tweet-text" class="max-w-full text-body font-normal text-primary whitespace-pre-wrap letterforms-chirp wrap-anywhere" dir="auto" lang="en" style="font-size:15px;white-space:pre-wrap"><span>Hoping to start distributing </span><a id="x-mention" href="/SpaceX" style="text-decoration:underline">@SpaceX</a><span> shares.\n\nSecond paragraph here.</span></div>',
+      '</div>',
+      '<div id="x-quote-frame" data-slot="embedded-tweet-frame" role="link"><article style="display:flex;flex-direction:column">',
+      '<div id="x-quote-text" class="max-w-full text-body font-normal text-primary line-clamp-5 whitespace-pre-wrap letterforms-chirp wrap-anywhere" dir="auto" lang="en" style="font-size:14px"><span>Quoted post content from another author.</span></div>',
+      '</article></div>',
+      '<div id="x-card-summary" class="card-description" style="font-size:14px"><span>Link card summary without chirp class.</span></div>',
+      '<div class="video-box" style="position:relative"><video></video><div id="x-video-seek" class="custom-timeline-seek">00:15</div></div>',
+      '<div role="group" class="counts">130 53 5244</div>',
+      '</article></div></li></ul>'
+    ].join('');
+    document.querySelector('#page-fixture').appendChild(feed);
+
+    let clicked = false;
+    const mention = feed.querySelector('#x-mention');
+    mention.addEventListener('click', event => {
+      clicked = true;
+      event.preventDefault();
+    });
+
+    await longPress(mention);
+    mention.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    equal(clicked, false);
+    equal(__requests.length, 1);
+    equal(__requests.at(-1).message.text, 'Hoping to start distributing @SpaceX shares.\n\nSecond paragraph here.');
+    respond(__requests.at(-1), '希望开始分发 @SpaceX 股票。\n\n这里是第二段。');
+
+    const tweetBlock = feed.querySelector('#x-tweet-text');
+    const tweetResult = tweetBlock.nextElementSibling;
+    assert(tweetResult && tweetResult.classList.contains('__gtrans-inline-result'), 'Translation not inserted directly after tweet text block');
+    equal(tweetResult.textContent, '希望开始分发 @SpaceX 股票。\n\n这里是第二段。');
+    equal(tweetResult.style.textDecoration, '');
+    equal(getComputedStyle(tweetResult).whiteSpace, 'pre-line');
+    equal(feed.querySelector('#x-feed-item > .__gtrans-inline-result'), null);
+
+    await wait(360);
+    await longPress(feed.querySelector('#x-quote-text span'));
+    equal(__requests.length, 2);
+    equal(__requests.at(-1).message.text, 'Quoted post content from another author.');
+    respond(__requests.at(-1), '来自另一位作者的引用推文内容。');
+    assert(feed.querySelector('#x-quote-text').nextElementSibling.classList.contains('__gtrans-inline-result'), 'Quote translation missing');
+
+    await wait(360);
+    await longPress(feed.querySelector('#x-bio span'));
+    equal(__requests.length, 3);
+    equal(__requests.at(-1).message.text, 'Building reusable rockets and neural interfaces.');
+    respond(__requests.at(-1), '制造可重复使用火箭和脑机接口。');
+    assert(feed.querySelector('#x-bio').nextElementSibling.classList.contains('__gtrans-inline-result'), 'Bio translation missing');
+
+    await wait(360);
+    await longPress(feed.querySelector('#x-card-summary span'));
+    equal(__requests.length, 4);
+    equal(__requests.at(-1).message.text, 'Link card summary without chirp class.');
+    respond(__requests.at(-1), '没有 chirp 类的链接卡片摘要。');
+    assert(feed.querySelector('#x-card-summary').nextElementSibling.classList.contains('__gtrans-inline-result'), 'Card summary fell back to feed li');
+
+    await wait(360);
+    await longPress(feed.querySelector('#x-video-seek'));
+    equal(__requests.length, 4);
+
+    await wait(360);
+    await longPress(tweetBlock);
+    await wait(200);
+    equal(tweetBlock.nextElementSibling, null);
+  });
   await test('Stopping page translation rejects its late response', async () => {
     await longPress(document.querySelector('#paragraph'));
     const pending = __requests.at(-1);
