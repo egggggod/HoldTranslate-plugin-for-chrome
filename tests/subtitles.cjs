@@ -640,6 +640,136 @@ const tests = String.raw`
       ccButton.remove();
     }
   });
+  await test('Full-track Orbit/XML interception and word-timed json3 fetch never merge duplicate interleaved words', async () => {
+    bridge('CAPTION_TRACKS_DETECTED', {
+      videoId: 'videoA',
+      tracks: [{
+        languageCode: 'en',
+        kind: 'asr',
+        vssId: 'a.en',
+        baseUrl: 'https://www.youtube.com/api/timedtext?v=videoA&lang=en&kind=asr'
+      }],
+      activeTrack: { languageCode: 'en', kind: 'asr', vssId: 'a.en' }
+    });
+    equal(__network.length, 1);
+    const orbitFormatted = JSON.stringify({
+      events: [
+        { tStartMs: 340200, dDurationMs: 2600, wWinId: 1, segs: [{ utf8: 'We had a boostback abort.' }] },
+        { tStartMs: 343100, dDurationMs: 2800, wWinId: 2, segs: [{ utf8: 'So basically, when you stop doing boostback,' }] },
+        { tStartMs: 345400, dDurationMs: 2600, wWinId: 1, segs: [{ utf8: 'you want the vehicle to come back down.' }] }
+      ]
+    });
+    intercept(orbitFormatted, 'https://www.youtube.com/api/timedtext?v=videoA&lang=en&kind=asr&fmt=json3&xorb=2&xobt=3&xovt=3');
+    let rebuilt = app.youtube.evaluate('sentences');
+    equal(app.youtube.evaluate('cues.length'), 3);
+    equal(rebuilt.map(s => s.text).join(' '),
+      'We had a boostback abort. So basically, when you stop doing boostback, you want the vehicle to come back down.');
+
+    const wordTimed = JSON.stringify({
+      events: [
+        {
+          tStartMs: 340000, dDurationMs: 2700, wWinId: 1, segs: [
+            { utf8: 'We' }, { utf8: ' had', tOffsetMs: 200 }, { utf8: ' a', tOffsetMs: 400 },
+            { utf8: ' boostback', tOffsetMs: 650 }, { utf8: ' abort.', tOffsetMs: 1100 }
+          ]
+        },
+        {
+          tStartMs: 342800, dDurationMs: 4800, wWinId: 1, segs: [
+            { utf8: 'So' }, { utf8: ' basically,', tOffsetMs: 220 }, { utf8: ' when', tOffsetMs: 520 },
+            { utf8: ' you', tOffsetMs: 720 }, { utf8: ' stop', tOffsetMs: 950 }, { utf8: ' doing', tOffsetMs: 1220 },
+            { utf8: ' boostback,', tOffsetMs: 1520 }
+          ]
+        },
+        {
+          tStartMs: 345100, dDurationMs: 3200, wWinId: 1, aAppend: 1, segs: [
+            { utf8: ' you' }, { utf8: ' want', tOffsetMs: 180 }, { utf8: ' the', tOffsetMs: 420 },
+            { utf8: ' vehicle', tOffsetMs: 580 }, { utf8: ' to', tOffsetMs: 960 }, { utf8: ' come', tOffsetMs: 1140 },
+            { utf8: ' back', tOffsetMs: 1380 }, { utf8: ' down.', tOffsetMs: 1620 }
+          ]
+        }
+      ]
+    });
+    __network[0].resolve({ ok: true, text: async () => wordTimed });
+    await wait(20);
+
+    rebuilt = app.youtube.evaluate('sentences');
+    equal(app.youtube.evaluate('cues.length'), 3);
+    assert(app.youtube.evaluate('cues.some(c => c.ownSegments && c.ownSegments.some(s => s.start > c.start))'),
+      'Did not upgrade to word-timed json3 track');
+    equal(rebuilt.map(s => s.text).join(' '),
+      'We had a boostback abort. So basically, when you stop doing boostback, you want the vehicle to come back down.');
+
+    // Subsequent lower-precision XML or Orbit re-interception must not merge onto word-timed cues
+    intercept('<transcript><text start="343.1" dur="4.5">So basically, when you stop doing boostback, you want the vehicle to come back down.</text></transcript>',
+      'https://www.youtube.com/api/timedtext?v=videoA&lang=en&kind=asr');
+    rebuilt = app.youtube.evaluate('sentences');
+    equal(app.youtube.evaluate('cues.length'), 3);
+    equal(rebuilt.map(s => s.text).join(' '),
+      'We had a boostback abort. So basically, when you stop doing boostback, you want the vehicle to come back down.');
+  });
+  await test('Two-line roll-up caption tracks deduplicate repeated lines across overlapping cues', async () => {
+    intercept(JSON.stringify({
+      events: [
+        {
+          tStartMs: 338000, dDurationMs: 4200, wWinId: 1,
+          segs: [{ utf8: 'We just saw a boostback abort.' }]
+        },
+        {
+          tStartMs: 340500, dDurationMs: 4500, wWinId: 2,
+          segs: [{ utf8: 'boostback abort.\nSo basically, when you stop doing boostback,' }]
+        },
+        {
+          tStartMs: 342800, dDurationMs: 4500, wWinId: 1,
+          segs: [{ utf8: 'So basically, when you stop doing boostback,' }, { utf8: '\n' }, { utf8: 'you want the vehicle to come' }]
+        },
+        {
+          tStartMs: 345200, dDurationMs: 4000, wWinId: 2,
+          segs: [{ utf8: 'you want the vehicle to come\nback down in a controlled way.' }]
+        }
+      ]
+    }), 'https://www.youtube.com/api/timedtext?v=videoA&lang=en&kind=asr');
+
+    const rebuilt = app.youtube.evaluate('sentences');
+    equal(rebuilt[0].text, 'We just saw a boostback abort.');
+    equal(rebuilt.slice(1).map(s => s.text).join(' '),
+      'So basically, when you stop doing boostback, you want the vehicle to come back down in a controlled way.');
+  });
+  await test('Progressive prefix cues, karaoke repeats, and CJK roll-up tracks do not duplicate phrases', async () => {
+    const build = app.youtube.evaluate('buildTimelineSentences');
+    const parse = app.youtube.evaluate('parseTimedText');
+
+    const progressive = build(parse(JSON.stringify({
+      events: [
+        { tStartMs: 1000, dDurationMs: 300, segs: [{ utf8: 'So' }] },
+        { tStartMs: 1300, dDurationMs: 350, segs: [{ utf8: 'So basically' }] },
+        { tStartMs: 1650, dDurationMs: 450, segs: [{ utf8: 'So basically, when' }] },
+        { tStartMs: 2100, dDurationMs: 1800, segs: [{ utf8: 'So basically, when you stop doing boostback.' }] }
+      ]
+    })), 'en', false);
+    equal(progressive.length, 1);
+    equal(progressive[0].text, 'So basically when you stop doing boostback.');
+
+    const karaoke = build(parse(JSON.stringify({
+      events: [
+        { tStartMs: 5000, dDurationMs: 300, segs: [{ utf8: '<b>Every</b> single word highlights here.' }] },
+        { tStartMs: 5300, dDurationMs: 300, segs: [{ utf8: 'Every <b>single</b> word highlights here.' }] },
+        { tStartMs: 5600, dDurationMs: 300, segs: [{ utf8: 'Every single <b>word</b> highlights here.' }] },
+        { tStartMs: 5900, dDurationMs: 900, segs: [{ utf8: 'Every single word <b>highlights</b> here.' }] }
+      ]
+    })), 'en', false);
+    equal(karaoke.length, 1);
+    equal(karaoke[0].text, 'Every single word highlights here.');
+
+    const cjkRollup = build(parse(JSON.stringify({
+      events: [
+        { tStartMs: 1000, dDurationMs: 3000, segs: [{ utf8: '助推返回燃烧已经提前中止。\n所以基本上当你停止助推返回时，' }] },
+        { tStartMs: 2800, dDurationMs: 3200, segs: [{ utf8: '所以基本上当你停止助推返回时，\n你希望飞行器能够受控下降。' }] }
+      ]
+    })), 'zh', true);
+    equal(cjkRollup.length, 2);
+    equal(cjkRollup[0].text, '助推返回燃烧已经提前中止。');
+    equal(cjkRollup[1].text, '所以基本上当你停止助推返回时，你希望飞行器能够受控下降。');
+  });
   await test('ASR long rolling sentences never blank out while speech continues', async () => {
     asr();
     const long1 = 'We are testing the captions while the speaker continues with a very long sentence';

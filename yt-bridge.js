@@ -20,8 +20,12 @@
     if (!text || !videoId || videoId !== getVideoId()) return;
     const trackUrl = new URL(url, window.location.href);
     if (trackUrl.searchParams.get('v') !== videoId) return;
-    cachedTimedText = { url, text, videoId };
-    sendToContentScript('TIMED_TEXT_INTERCEPTED', cachedTimedText);
+    const payload = { url, text, videoId };
+    if (!trackUrl.searchParams.has('tlang') && !trackUrl.searchParams.has('sq')) {
+      cachedTimedText = payload;
+    }
+    inspectPlayerCaptionTracks();
+    sendToContentScript('TIMED_TEXT_INTERCEPTED', payload);
   }
 
   // Dispatch message to isolated world content script
@@ -125,13 +129,14 @@
   window.addEventListener('message', (e) => {
     if (e.source !== window || !e.data || e.data.source !== 'holdtranslate-content') return;
     if (e.data.type === 'REQUEST_TRACKS') {
-      if (cachedTracks && cachedTracks.videoId === getVideoId()) {
+      const previousTracks = cachedTracks;
+      inspectPlayerCaptionTracks();
+      if (cachedTracks && cachedTracks === previousTracks && cachedTracks.videoId === getVideoId()) {
         sendToContentScript('CAPTION_TRACKS_DETECTED', cachedTracks);
       }
       if (cachedTimedText && cachedTimedText.videoId === getVideoId()) {
         sendToContentScript('TIMED_TEXT_INTERCEPTED', cachedTimedText);
       }
-      inspectPlayerCaptionTracks();
     }
   });
 
