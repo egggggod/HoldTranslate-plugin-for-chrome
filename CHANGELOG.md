@@ -4,6 +4,14 @@ All notable changes to the HoldTranslate extension will be documented in this fi
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.7.10] - 2026-12-21
+
+### Fixed
+- **YouTube Subtitle Duplicate / Interleaved Word Prevention**: Replace full-track `timedtext` cues atomically by timestamp precision instead of union-merging `json3`, Orbit (`xorb`/`xobt`/`xovt`), and XML responses, and isolate `sq=` segmented stream caching in `yt-bridge.js`. Added overlap deduplication (`normalizeTimelineCues` / `computeCueOverlapDrop`) for two-line roll-up, progressive prefix, karaoke, and CJK roll-up caption tracks.
+- **X (Twitter) Long-Press Translation Restoration**: Restore long-press text block detection and inline translation rendering on the updated X Tailwind DOM structure.
+
+---
+
 ## [v1.7.9] - 2026-12-04
 
 ### Added & Fixed
